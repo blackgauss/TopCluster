@@ -28,23 +28,6 @@ def prune_graph(G: csr_matrix, radius: float) -> csr_matrix:
     return G_pruned
 
 
-# ---
-def find_critical_radius(deaths: np.ndarray, thresh: float, d_r: int) -> float:
-    """
-    Find radius at which most components die off (steepest drop in alive count).
-    """
-    def num_alive(r):
-        alive = deaths > r
-        return int(sum(alive))
-
-    pruning_radii = np.linspace(0, thresh, d_r)
-    alive_counts = [num_alive(r) for r in pruning_radii]
-    derivative = np.diff(alive_counts)
-    critical_index = np.argmin(derivative)
-    r = (pruning_radii[critical_index] + pruning_radii[critical_index + 1]) / 2
-    return r
-
-
 def find_critical_radius_fast(
     deaths, thresh, d_r=500
 ):  
@@ -54,29 +37,6 @@ def find_critical_radius_fast(
     derivative = np.diff(alive_counts)
     critical_index = np.argmin(derivative)
     return (radii[critical_index] + radii[critical_index + 1]) / 2
-
-
-def persistence(
-    births: np.ndarray, deaths: np.ndarray, max_r: float, num_samples: int = 500
-) -> tuple[float, int]:
-    def alive_count(r, births, deaths):
-        alive = (births <= r) & (deaths > r)
-        return int(sum(alive))
-
-    def top_frequent(array, n):
-        unique_values, counts = np.unique(array, return_counts=True)
-        sorted_indices = np.argsort(counts)[::-1]
-        sorted_unique_values = unique_values[sorted_indices]
-        return sorted_unique_values[:n]
-
-    max_radius = max_r
-    radii = np.linspace(0, max_radius, num_samples)
-    alive_counts = [alive_count(r, births, deaths) for r in radii]
-    mode_count = top_frequent(alive_counts, 1)[0]
-    target = int(mode_count)
-    matching_indices = [i for i, v in enumerate(alive_counts) if v == (target)]
-    matching_radii = radii[matching_indices] if matching_indices else np.array([])
-    return min(matching_radii), mode_count
 
 
 def persistence_fast(births, deaths, max_r, num_samples=500):
@@ -137,160 +97,134 @@ def cluster_graph(
     return r, labels
 
 
-def iterative_cluster(G, max_iter=100, num_iter=5, min_size=2):
+def _iterative_cluster_impl(
+    G: csr_matrix,
+    max_iter: int = 100,
+    num_iter: int = 5,
+    min_size: int = 2,
+    label_type: str = "int",
+) -> np.ndarray:
     """
-    Iteratively cut the largest component and return global labels for all nodes in G.
-    At each iteration, non-largest components are frozen and assigned unique labels.
-    The largest component is extracted and further split until convergence or max_iter.
+    Iteratively cut the largest component and return global labels.
+
+    Parameters
+    ----------
+    G : csr_matrix
+        k-NN distance graph (sparse, cosine metric).
+    max_iter : int
+        Maximum number of recursive splits.
+    num_iter : int
+        Number of iterations in persistence radius search.
+    min_size : int
+        Stop splitting if the largest component has fewer than this many nodes.
+    label_type : {"int", "hlabels"}
+        * "int"  — integer labels (0, 1, 2, …), noise = -1.
+        * "hlabels"  — string labels like "0_0", "0_1", noise = "".
+
+    Returns
+    -------
+    np.ndarray
+        1-D array of cluster labels.
     """
     res = ripser(G, maxdim=0, thresh=1.0, distance_matrix=True, metric="cosine")
     births = res["dgms"][0][:, 0]
     deaths = res["dgms"][0][:, 1]
-    # take max_r as longest finite death
     finite_deaths = deaths[np.isfinite(deaths)]
     max_r = np.max(finite_deaths) if finite_deaths.size > 0 else 1.0
 
     n = G.shape[0]
-    global_labels = np.full(n, -1, dtype=np.int32)
+    if label_type == "int":
+        global_labels = np.full(n, -1, dtype=np.int32)
+    else:
+        global_labels = np.full(n, "", dtype=object)
 
-    # current working graph and mapping from its node indices to original graph indices
     G_current = G
     current_indices = np.arange(n, dtype=np.int32)
-
     next_label = 0
+    current_max_r = max_r
 
     for it in range(max_iter):
         if G_current is None or G_current.shape[0] == 0:
             break
-        max_r, lbls = cluster_graph(G_current, births, deaths, max_r, num_iter, d_r=500)
+
+        r, lbls = cluster_graph(G_current, births, deaths, current_max_r, num_iter, d_r=500)
+        current_max_r = r  # update for next iteration
         labels_current = np.asarray(lbls, dtype=np.int32)
         unique, counts = np.unique(labels_current, return_counts=True)
 
-        # pick largest component (mode)
         largest_idx = np.argmax(counts)
         largest_label = unique[largest_idx]
         largest_mask = labels_current == largest_label
         largest_local_indices = np.where(largest_mask)[0]
 
-        # assign labels for all other components (freeze them)
+        # freeze non-largest components
         for lbl in unique:
             if lbl == largest_label:
                 continue
             mask = labels_current == lbl
             orig_inds = current_indices[mask]
             if orig_inds.size:
-                global_labels[orig_inds] = next_label
+                if label_type == "int":
+                    global_labels[orig_inds] = next_label
+                else:
+                    global_labels[orig_inds] = f"{it}_{next_label}"
                 next_label += 1
 
-        # If largest component didn't shrink or is too small, finalize and stop
+        # convergence / size check
         if (
             len(largest_local_indices) == len(current_indices)
             or len(largest_local_indices) < min_size
         ):
-            # assign remaining nodes a final label
             remaining_orig = current_indices[largest_mask]
             if remaining_orig.size:
-                global_labels[remaining_orig] = next_label
+                if label_type == "int":
+                    global_labels[remaining_orig] = next_label
+                else:
+                    global_labels[remaining_orig] = f"{it}_{next_label}"
                 next_label += 1
             break
 
-        # prepare for next iteration: focus on largest component
+        # focus on largest component
         new_current_indices = current_indices[largest_local_indices]
         G_next = extract_subgraph(G_current, largest_local_indices)
-
-        # update state
         current_indices = new_current_indices
         G_current = G_next
 
-        # safety: if G_current becomes None or empty, assign remaining and break
         if G_current is None or G_current.shape[0] == 0:
             if current_indices.size:
-                global_labels[current_indices] = next_label
+                if label_type == "int":
+                    global_labels[current_indices] = next_label
+                else:
+                    global_labels[current_indices] = f"{it}_{next_label}"
                 next_label += 1
             break
 
-    # assign any still-unassigned nodes (if any) to a final label
-    unassigned = np.where(global_labels == -1)[0]
+    # assign any still-unassigned nodes
+    if label_type == "int":
+        unassigned = np.where(global_labels == -1)[0]
+    else:
+        unassigned = np.where(global_labels == "")[0]
     if unassigned.size:
-        global_labels[unassigned] = next_label
+        global_labels[unassigned] = f"final_{next_label}" if label_type == "hlabels" else next_label
+
     return global_labels
 
 
-def iterative_cluster_hlabels(G, max_iter=100, num_iter=5, min_size=2):
-    """
-    Iteratively cut the largest component and return global labels for all nodes in G.
-    At each iteration, non-largest components are frozen and assigned unique string labels
-    of the form "{iteration}_{cluster_id}".
-    """
-    res = ripser(G, maxdim=0, thresh=1.0, distance_matrix=True, metric="cosine")
-    births = res["dgms"][0][:, 0]
-    deaths = res["dgms"][0][:, 1]
-    # take max_r as longest finite death
-    finite_deaths = deaths[np.isfinite(deaths)]
-    max_r = np.max(finite_deaths) if finite_deaths.size > 0 else 1.0
+def iterative_cluster(
+    G: csr_matrix,
+    max_iter: int = 100,
+    num_iter: int = 5,
+    min_size: int = 2,
+) -> np.ndarray:
+    """Iteratively cut the largest component and return integer labels (0,1,2,…)."""
+    return _iterative_cluster_impl(G, max_iter, num_iter, min_size, label_type="int")
 
-    n = G.shape[0]
-    # use object dtype to hold string labels reliably
-    global_labels = np.full(n, "", dtype=object)
 
-    # current working graph and mapping from its node indices to original graph indices
-    G_current = G
-    current_indices = np.arange(n, dtype=np.int32)
-
-    next_label = 0
-
-    for it in range(max_iter):
-        if G_current is None or G_current.shape[0] == 0:
-            break
-        max_r, lbls = cluster_graph(G_current, births, deaths, max_r, num_iter, d_r=500)
-        labels_current = np.asarray(lbls, dtype=np.int32)
-        unique, counts = np.unique(labels_current, return_counts=True)
-
-        # pick largest component (mode)
-        largest_idx = np.argmax(counts)
-        largest_label = unique[largest_idx]
-        largest_mask = labels_current == largest_label
-        largest_local_indices = np.where(largest_mask)[0]
-
-        # assign labels for all other components (freeze them)
-        for lbl in unique:
-            if lbl == largest_label:
-                continue
-            mask = labels_current == lbl
-            orig_inds = current_indices[mask]
-            if orig_inds.size:
-                global_labels[orig_inds] = f"{it}_{next_label}"
-                next_label += 1
-
-        # If largest component didn't shrink or is too small, finalize and stop
-        if (
-            len(largest_local_indices) == len(current_indices)
-            or len(largest_local_indices) < min_size
-        ):
-            # assign remaining nodes a final label for this iteration
-            remaining_orig = current_indices[largest_mask]
-            if remaining_orig.size:
-                global_labels[remaining_orig] = f"{it}_{next_label}"
-                next_label += 1
-            break
-
-        # prepare for next iteration: focus on largest component
-        new_current_indices = current_indices[largest_local_indices]
-        G_next = extract_subgraph(G_current, largest_local_indices)
-
-        # update state
-        current_indices = new_current_indices
-        G_current = G_next
-
-        # safety: if G_current becomes None or empty, assign remaining and break
-        if G_current is None or G_current.shape[0] == 0:
-            if current_indices.size:
-                global_labels[current_indices] = f"{it}_{next_label}"
-                next_label += 1
-            break
-
-    # assign any still-unassigned nodes (if any) to a final label
-    unassigned = np.where(global_labels == "")[0]
-    if unassigned.size:
-        global_labels[unassigned] = f"final_{next_label}"
-    return global_labels
+def iterative_cluster_hlabels(
+    G: csr_matrix,
+    max_iter: int = 100,
+    num_iter: int = 5,
+    min_size: int = 2,
+) -> np.ndarray:
+    """Iteratively cut the largest component and return string labels like '0_0'."""
+    return _iterative_cluster_impl(G, max_iter, num_iter, min_size, label_type="hlabels")

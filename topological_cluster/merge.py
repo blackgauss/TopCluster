@@ -44,10 +44,11 @@ def merge_small_clusters_by_distance(
 
     if len(large_cluster_labels) == 0:
         # No large clusters, mark everything as noise
-        return np.full(n_samples, -1)
+        noise_label = "-1" if labels.dtype.kind in ('U', 'O') else -1
+        return np.full(n_samples, noise_label, dtype=labels.dtype)
 
     # Get indices of points in large vs small clusters
-    large_cluster_mask = np.isin(labels, list(large_cluster_labels))
+    large_cluster_mask = np.isin(labels, [str(x) if isinstance(x, str) else x for x in large_cluster_labels])
     small_cluster_mask = ~large_cluster_mask
 
     large_indices = np.where(large_cluster_mask)[0]
@@ -59,7 +60,8 @@ def merge_small_clusters_by_distance(
 
     if len(large_indices) == 0:
         # No large clusters to merge to
-        labels[small_indices] = -1
+        noise_label = "-1" if labels.dtype.kind in ('U', 'O') else -1
+        labels[small_indices] = noise_label
         return labels
 
     # Build k-NN index on large cluster points only
@@ -75,6 +77,7 @@ def merge_small_clusters_by_distance(
 
     # Process each small cluster point
     new_labels = labels.copy()
+    noise_label = "-1" if labels.dtype.kind in ('U', 'O') else -1
 
     for i, small_idx in enumerate(small_indices):
         # Get the closest large cluster neighbor
@@ -86,7 +89,7 @@ def merge_small_clusters_by_distance(
         if closest_distance <= max_distance:
             new_labels[small_idx] = closest_cluster_label
         else:
-            new_labels[small_idx] = -1 
+            new_labels[small_idx] = noise_label
     return new_labels
 
 

@@ -56,10 +56,8 @@ class TopologicalKNNClusterWrapper(BaseEstimator, ClusterMixin):
             min_size=self.min_size
         )
         
-        # Set number of clusters (excluding noise label -1)
-        unique_labels = np.unique(self.labels_)
-        # Labels are strings. we need to count unique non-noise labels
-        self.n_clusters_ = len(unique_labels[unique_labels != -1])
+        # Count unique cluster labels, excluding noise label "-1"
+        self.n_clusters_ = sum(1 for l in np.unique(self.labels_) if l != "-1")
 
         return self
     
