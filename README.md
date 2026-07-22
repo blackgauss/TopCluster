@@ -15,10 +15,10 @@ The algorithm proceeds in three phases:
 ## Installation
 
 ```bash
-pip install -r requirements.txt
+pip install -e .
 ```
 
-**Requirements:**
+**Requirements:** (also listed in `requirements.txt`)
 
 | Package | Purpose |
 |---------|---------|
@@ -28,16 +28,11 @@ pip install -r requirements.txt
 | ripser>=0.6 | Persistent homology |
 | matplotlib>=3.8 | Visualization |
 
-No `setup.py` or `pyproject.toml` is provided. Import the package directly:
+Optional extras:
 
 ```bash
-pip install -e .
-```
-
-from the repo root, or add it to `PYTHONPATH`:
-
-```bash
-PYTHONPATH=. python script.py
+pip install -e ".[dev]"   # pytest for testing
+pip install -e ".[plot]"  # umap-learn for visualization examples
 ```
 
 ## Quick Start
