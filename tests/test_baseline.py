@@ -1,15 +1,15 @@
 """
 Baseline tests: deterministic output on fixed inputs.
 
-These test *behavioral* equivalence — the exact labels produced by the
+These test *behavioral* equivalence - the exact labels produced by the
 algorithm should stay constant across refactors.  Run these after any
 change to cluster.py or merge.py.
 
 Usage:
-    .venv/bin/python -m pytest tests/test_baseline.py -v
+    python -m pytest tests/test_baseline.py -v
 
 To regenerate:
-    .venv/bin/python tests/regenerate_baseline.py
+    python tests/regenerate_baseline.py
 """
 
 import numpy as np
@@ -40,20 +40,34 @@ def knn_graph(tiny_dataset):
     return G
 
 
+@pytest.fixture
+def merge_data():
+    """Synthetic points + labels for merge baseline."""
+    from topological_cluster.cluster_wrapper import TopologicalKNNClusterWrapper
+
+    np.random.seed(42)
+    X = np.random.randn(40, 5).astype(np.float32)
+
+    model = TopologicalKNNClusterWrapper(
+        n_neighbors=6, max_iter=3, num_iter=2, min_size=2,
+    )
+    labels = model.fit_predict(X)
+    return labels, X
+
+
 class TestIterativeClusterHlabelsBaseline:
     """Labels must be *exactly* the same string array."""
 
     def test_labels_match_baseline(self, knn_graph):
         from topological_cluster.cluster import iterative_cluster_hlabels
-        # Load the canonical baseline outputs
         baseline_file = "tests/baseline_hlabels.npz"
         data = np.load(baseline_file, allow_pickle=True)
-        expect_labels = data["labels"]  # object array
+        expect_labels = data["labels"]
 
         got = iterative_cluster_hlabels(knn_graph, max_iter=5, num_iter=2, min_size=2)
         np.testing.assert_array_equal(
             got, expect_labels,
-            err_msg="iterative_cluster_hlabels output changed — check partition logic",
+            err_msg="iterative_cluster_hlabels output changed - check partition logic",
         )
 
 
@@ -62,30 +76,16 @@ class TestIterativeClusterBaseline:
         from topological_cluster.cluster import iterative_cluster
         baseline_file = "tests/baseline_clusters.npz"
         data = np.load(baseline_file)
-        expect_labels = data["labels"]  # int32 array
+        expect_labels = data["labels"]
 
         got = iterative_cluster(knn_graph, max_iter=5, num_iter=2, min_size=2)
         np.testing.assert_array_equal(
             got, expect_labels,
-            err_msg="iterative_cluster output changed — check partition logic",
+            err_msg="iterative_cluster output changed - check partition logic",
         )
 
 
 class TestMergeBaseline:
-    @pytest.fixture(scope="class")
-    def merge_data(self):
-        """Synthetic points + labels for merge baseline."""
-        from topological_cluster.cluster_wrapper import TopologicalKNNClusterWrapper
-
-        np.random.seed(42)
-        X = np.random.randn(40, 5).astype(np.float32)
-
-        model = TopologicalKNNClusterWrapper(
-            n_neighbors=6, max_iter=3, num_iter=2, min_size=2,
-        )
-        labels = model.fit_predict(X)
-        return labels, X
-
     def test_merge_small_clusters(self, merge_data):
         from topological_cluster.merge import merge_small_clusters_by_distance
         labels, X = merge_data
