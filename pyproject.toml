@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "topological-cluster"
+version = "0.1.0"
+description = "Topological clustering for high-dimensional embeddings"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "numpy>=1.26",
+    "scipy>=1.13",
+    "scikit-learn>=1.4",
+    "ripser>=0.6",
+    "matplotlib>=3.8",
+]
+
+[project.optional-dependencies]
+plot = ["umap-learn>=0.5"]
+dev = ["pytest>=7.0"]
+
+[tool.setuptools.packages.find]
+include = ["topological_cluster*"]
